@@ -150,6 +150,8 @@ impl Hosts {
         if self.mock_llm {
             command.args(["--mock-llm", "--mock-delay", "0.01"]);
         }
+        // 上一次世界留下的端口记录必须先删：留着会让这次读到旧端口，连到一个已经不在的进程。
+        let _ = std::fs::remove_file(&ready);
         let mut child = host::process::no_console(&mut command)
             .current_dir(&self.app)
             .env("AI_TOWN_CONFIG", &self.config)
@@ -205,6 +207,9 @@ impl Hosts {
         );
         let opened = verify(&endpoint, id, &map.hash)
             .and_then(|_| info(storage, id, &map.document, &map.hash, &endpoint, &lease));
+        if let Err(error) = &opened {
+            eprintln!("[town-manager] 打开世界失败：{} {}", error.status, error.message);
+        }
         if opened.is_err() {
             let _ = self.close(id);
         }
@@ -327,7 +332,23 @@ fn info(
         "available": true,
         "mapHash": hash,
         "worldId": settings["state"]["world_id"],
-        "endpoint": endpoint,
+        "endpoint": public_endpoint(endpoint),
         "lease": lease,
     }))
+}
+
+/// 对外主机名：公网部署设 TOWN_PUBLIC_HOST（如 dreamt.sleep4ever.icu 或 IP），默认只给本机。
+fn public_host() -> String {
+    std::env::var("TOWN_PUBLIC_HOST").unwrap_or_else(|_| "127.0.0.1".into())
+}
+
+/// 对外给浏览器的端点：同源相对路径，经本服务的 `/ws/<port>/` 隧道转发到世界进程。
+/// 内部 `verify`/`connect` 仍然用 `ws://127.0.0.1:<port>/`，这里只换返回给页面的一层。
+fn public_endpoint(internal: &str) -> String {
+    if let Some(rest) = internal.strip_prefix("ws://127.0.0.1:") {
+        if let Some(slash) = rest.find('/') {
+            return format!("/ws/{}{}", &rest[..slash], &rest[slash..]);
+        }
+    }
+    internal.to_owned()
 }

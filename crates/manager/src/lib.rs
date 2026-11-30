@@ -315,6 +315,86 @@ fn connection(app: &App, mut stream: TcpStream) {
             return;
         }
     };
+    // `/ws/<port>/…`：浏览器只连本服务这一个来源，这里原样桥到世界进程。
+    if let Some(port) = request
+        .path
+        .strip_prefix("/ws/")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|p| p.parse::<u16>().ok())
+    {
+        tunnel_websocket(stream, port, &request);
+        return;
+    }
     let response = routes::handle(app, &request);
     let _ = http::write_response(&mut stream, &response, request.method == "HEAD");
+}
+
+/// 把 `/ws/<port>/…` 桥接到 127.0.0.1:<port> 的世界进程：重建握手头，之后逐字节双向搬运。
+/// TLS 由 Caddy 终结，世界进程不需要懂 wss；这也让页面与 WebSocket 同源，省掉端口暴露。
+fn tunnel_websocket(mut client: TcpStream, port: u16, request: &http::Request) {
+    use std::io::{Read, Write};
+    let Ok(mut upstream) = TcpStream::connect(("127.0.0.1", port)) else {
+        let _ = http::write_response(
+            &mut client,
+            &http::Response::json(502, &json!({"error": "世界进程不在"})),
+            false,
+        );
+        return;
+    };
+    let _ = client.set_read_timeout(None);
+    let _ = client.set_nodelay(true);
+    let _ = upstream.set_nodelay(true);
+
+    let rest = request
+        .path
+        .strip_prefix(&format!("/ws/{port}"))
+        .filter(|r| !r.is_empty())
+        .unwrap_or("/");
+    let mut query = String::new();
+    for (k, v) in &request.query {
+        query.push(if query.is_empty() { '?' } else { '&' });
+        query.push_str(k);
+        query.push('=');
+        query.push_str(v);
+    }
+    let mut head = format!("{} {rest}{query} HTTP/1.1\r\n", request.method);
+    for (k, v) in &request.headers {
+        if k == "host" || k == "connection" {
+            continue;
+        }
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    head.push_str(&format!("host: 127.0.0.1:{port}\r\nconnection: Upgrade\r\n\r\n"));
+    if upstream.write_all(head.as_bytes()).is_err() {
+        return;
+    }
+
+    let Ok(mut client_r) = client.try_clone() else { return };
+    let Ok(mut upstream_w) = upstream.try_clone() else { return };
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match client_r.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if upstream_w.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = upstream_w.shutdown(std::net::Shutdown::Write);
+    });
+    let mut buf = [0u8; 8192];
+    loop {
+        match upstream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if client.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = client.shutdown(std::net::Shutdown::Both);
 }

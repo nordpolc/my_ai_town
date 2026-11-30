@@ -3,6 +3,13 @@ import { newId } from './ids'
 import { TownDisplaced } from './townApi'
 
 /** 保存结果：成功与否和说明 */
+/** 世界端点经管理服务隧道时是同源相对路径，浏览器要的是绝对 ws(s) 地址。 */
+function sameOrigin(endpoint: string): string {
+  if (!endpoint.startsWith('/')) return endpoint
+  const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${scheme}//${location.host}${endpoint}`
+}
+
 export type Receipt = (ok: boolean, message: string) => void
 /** 联合类型逐个去掉字段 */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -141,7 +148,7 @@ export function createConnection(
 
   function connect() {
     if (stopped) return
-    ws = new WebSocket(endpoint)
+    ws = new WebSocket(sameOrigin(endpoint))
     verified = !identity
     ws.onopen = () => {
       if (verified) joined()

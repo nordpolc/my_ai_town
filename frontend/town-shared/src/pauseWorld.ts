@@ -4,7 +4,11 @@ import type { ClientMsg } from './protocol'
 /** 一次暂停请求；等后端报告速度为 0 后关闭连接，不在选择页保留游戏连接。 */
 export function pauseWorld(endpoint: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(endpoint)
+    const socket = new WebSocket(
+    endpoint.startsWith('/')
+      ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${endpoint}`
+      : endpoint,
+  )
     let settled = false
     let sent = false
     const finish = (error?: Error) => {
@@ -18,7 +22,7 @@ export function pauseWorld(endpoint: string): Promise<void> {
       else resolve()
     }
     const leave = () => finish(new Error('页面已离开'))
-    const timeout = setTimeout(() => finish(new Error('暂停确认超时')), 5000)
+    const timeout = setTimeout(() => finish(new Error('暂停确认超时')), 12000)
     window.addEventListener('pagehide', leave, { once: true })
     socket.onopen = () => {
       const pause: ClientMsg = { type: 'set_speed', request_id: newId(), speed: 0 }

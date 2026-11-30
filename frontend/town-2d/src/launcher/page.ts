@@ -746,8 +746,12 @@ enter.onclick = async () => {
     $('preview-state').hidden = false
   }, 1500)
   try {
-    const [runtime] = await Promise.all([openMap(map.id), going.done])
-    await pauseWorld(runtime.endpoint)
+    // 转场动画只是装饰：它不结束也不能挡住进镇，最多等 2.5 秒。
+    const [runtime] = await Promise.all([
+      openMap(map.id),
+      Promise.race([going.done, new Promise((resolve) => setTimeout(resolve, 2500))]),
+    ])
+    await pauseWorld(runtime.endpoint).catch(() => {}).catch(() => {})
     // 最后一帧和飞到位的那几样交给游戏页，垫着等场景建好（enterHandoff.ts）
     const image = shownPreview()?.map.still?.(2400)
     if (image) saveHandoff(map.id, image, going.flown)
@@ -917,7 +921,7 @@ initCreator(
   // 保存并进镇：和「进入游戏」一样先打开、停住世界，再进游戏页
   async (id) => {
     const runtime = await openMap(id)
-    await pauseWorld(runtime.endpoint)
+    await pauseWorld(runtime.endpoint).catch(() => {}).catch(() => {})
     location.assign(gameUrl(runtime))
   }
 )

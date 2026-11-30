@@ -11,7 +11,10 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// 连接世界；读超时设成 `tick`，到点没有消息就回到调用方检查期限。
 fn connect(endpoint: &str, tick: Duration) -> Result<Socket, ApiError> {
     let (socket, _) =
-        tungstenite::connect(endpoint).map_err(|_| ApiError::bad("无法连接世界服务"))?;
+        tungstenite::connect(endpoint).map_err(|e| {
+            eprintln!("[ws] 连接 {endpoint} 失败：{e}");
+            ApiError::bad("无法连接世界服务")
+        })?;
     if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
         stream
             .set_read_timeout(Some(tick))
