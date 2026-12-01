@@ -25,6 +25,7 @@ export const QUICK = [
   'alibaba-bailian',
   'xiaomi-mimo',
   'volcengine-ark',
+  'custom',
 ]
 const FIRST = 4
 /** 申请密钥的地方：只给到平台首页，路径变了也打得开 */
@@ -81,6 +82,19 @@ export function keyPlaceholder(preset: ProviderPreset) {
 
 /** 「还没有密钥？」：按所选的服务写怎么申请、钱从哪里扣、大概花多少。连接弹层和开局向导共用 */
 export function keyHelp(preset: ProviderPreset): HTMLElement[] {
+  if (preset.id === 'custom') {
+    const list = el('ol')
+    list.append(
+      el('li', '接口地址填中转站给的 Base URL，到 /v1 为止，不要带 /chat/completions'),
+      el('li', '模型名照中转站文档抄，比如 gpt-4o-mini、claude-sonnet-4 这类'),
+      el('li', '密钥就是中转站发给你的那一串，通常以 sk- 开头；费用从中转站余额里扣')
+    )
+    return [
+      el('b', '用中转站的话这样填'),
+      list,
+      el('p', '地址、模型名、密钥只保存在这台设备上，服务器不保存。'),
+    ]
+  }
   const steps = el('ol')
   const price = priceOf({ provider: preset.id, model: preset.defaultModel })
   steps.append(
@@ -129,6 +143,21 @@ export function connectModel(
     const keyName = el('span')
     const field = el('label', '', 'mc-field')
     field.append(keyName, key)
+    // 自定义 / 中转站：地址与模型名要手填，其余服务用预置的
+    const baseInput = el('input', '', 'mc-key')
+    baseInput.type = 'text'
+    baseInput.autocomplete = 'off'
+    baseInput.spellcheck = false
+    baseInput.placeholder = 'https://你的中转站/v1'
+    const baseField = el('label', '', 'mc-field')
+    baseField.append(el('span', '接口地址'), baseInput)
+    const modelInput = el('input', '', 'mc-key')
+    modelInput.type = 'text'
+    modelInput.autocomplete = 'off'
+    modelInput.spellcheck = false
+    modelInput.placeholder = '模型名，例：gpt-4o-mini'
+    const modelField = el('label', '', 'mc-field')
+    modelField.append(el('span', '模型名'), modelInput)
     const status = el('p', '', 'mc-status')
     status.setAttribute('role', 'status')
     const help = el('div', '', 'mc-help')
@@ -140,12 +169,15 @@ export function connectModel(
     heading.tabIndex = -1
     // 打开时的焦点：电脑上直接落在密钥框；触屏上落在标题，键盘一弹起来就盖住半个弹层
     if (isTouch()) heading.autofocus = true
+    else if (o.provider === 'custom' || preset.id === 'custom') baseInput.autofocus = true
     else key.autofocus = true
     body.append(
       el('div', '', 'mc-grip'),
       heading,
       el('p', o.text, 'mc-text'),
       grid,
+      baseField,
+      modelField,
       field,
       status,
       help,
@@ -189,7 +221,12 @@ export function connectModel(
           )
         )
       }
-      const saved = configured()?.key_mask
+      const isCustom = preset.id === 'custom'
+      const conf = configured()
+      baseField.hidden = modelField.hidden = !isCustom
+      if (isCustom && !baseInput.value) baseInput.value = conf?.base_url ?? ''
+      if (isCustom && !modelInput.value) modelInput.value = conf?.model ?? ''
+      const saved = conf?.key_mask
       keyName.textContent = `${preset.name} 的密钥`
       key.placeholder = saved ? `已保存 ${saved}，留空就用它` : keyPlaceholder(preset)
       help.replaceChildren(...keyHelp(preset))
@@ -216,13 +253,30 @@ export function connectModel(
         key.focus()
         return
       }
+      const isCustom = preset.id === 'custom'
+      const typedBase = baseInput.value.trim().replace(/\/+$/, '')
+      const typedModel = modelInput.value.trim()
+      if (isCustom && !typedBase) {
+        state = 'error'
+        message = '先填接口地址'
+        render()
+        baseInput.focus()
+        return
+      }
+      if (isCustom && !typedModel) {
+        state = 'error'
+        message = '先填模型名'
+        render()
+        modelInput.focus()
+        return
+      }
       const provider: ProviderConfig = {
         id: preset.id,
         name: existing?.name ?? preset.name,
-        base_url: existing?.base_url || preset.baseUrl,
-        ...(existing?.model ? { model: existing.model } : {}),
+        base_url: isCustom ? typedBase : existing?.base_url || preset.baseUrl,
+        ...(isCustom ? { model: typedModel } : existing?.model ? { model: existing.model } : {}),
       }
-      const model = providerModel(preset.id, existing, config?.active)
+      const model = isCustom ? typedModel : providerModel(preset.id, existing, config?.active)
       state = 'testing'
       render()
       try {

@@ -45,7 +45,7 @@ export function startGameShell(
   const game = false
   installLayout()
   $('app-title').textContent = selectedMap.name
-  document.title = `${selectedMap.name} · AI小镇`
+  document.title = `${selectedMap.name} · 梦乡镇`
   const listeners = new AbortController()
   // 重演录像时不连世界，连接换成录像（town-2d 的 replay/）；拍摄页的动态不贴边
   const replay = !!options.connection

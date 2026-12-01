@@ -739,6 +739,15 @@ enter.onclick = async () => {
   enter.disabled = true
   setScenic(false)
   $('pause-status').textContent = '正在打开小镇…'
+  // 先把小镇开起来再转场：世界进程冷启动要十几秒，若先转场会把画面盖住干等。
+  let runtime: MapEntry
+  try {
+    runtime = await openMap(map.id)
+  } catch (error) {
+    enter.disabled = false
+    $('pause-status').textContent = errorText(error)
+    return
+  }
   const going = (leaving = leaveForGame())
   // 小镇开得慢时（世界进程冷启动）：零件都散开了，画面中间说一声
   const slow = setTimeout(() => {
@@ -747,11 +756,9 @@ enter.onclick = async () => {
   }, 1500)
   try {
     // 转场动画只是装饰：它不结束也不能挡住进镇，最多等 2.5 秒。
-    const [runtime] = await Promise.all([
-      openMap(map.id),
-      Promise.race([going.done, new Promise((resolve) => setTimeout(resolve, 2500))]),
-    ])
-    await pauseWorld(runtime.endpoint).catch(() => {}).catch(() => {})
+    await Promise.race([going.done, new Promise((resolve) => setTimeout(resolve, 2500))])
+    // 暂停世界只是防止预览期间的浪费，不必等它：跳转立刻走，失败也无所谓。
+    void pauseWorld(runtime.endpoint).catch(() => {})
     // 最后一帧和飞到位的那几样交给游戏页，垫着等场景建好（enterHandoff.ts）
     const image = shownPreview()?.map.still?.(2400)
     if (image) saveHandoff(map.id, image, going.flown)
