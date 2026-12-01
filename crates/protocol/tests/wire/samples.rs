@@ -697,6 +697,8 @@ pub fn server_samples() -> Vec<ServerMsg> {
                 base_url: "https://example.invalid/v1".into(),
                 key_mask: "sk-a…7890".into(),
                 model: "m1".into(),
+                reasoning_effort: None,
+                max_output: None,
             }],
             builtin_stale: true,
         },
