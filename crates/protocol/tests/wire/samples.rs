@@ -1685,6 +1685,8 @@ pub fn client_samples() -> Vec<ClientMsg> {
         name: "服务商".into(),
         base_url: "https://example.invalid/v1".into(),
         model: "m1".into(),
+        reasoning_effort: None,
+        max_output: None,
     };
     vec![
         ClientMsg::Avatar {
