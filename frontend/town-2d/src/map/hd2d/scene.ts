@@ -68,6 +68,7 @@ import { Grass, tuftsOf } from './grass'
 import { Trail } from './trail'
 import { Fauna, shallowsOf } from './fauna'
 import { GpuTimer, PerfOverlay } from './perf'
+import { deviceProfile } from 'town-shared/device'
 import { qualityLabels, storedQuality } from 'town-shared/quality'
 import { VolumetricPass } from './volumetric'
 import { pixelMaterial } from './pixelSampling'
@@ -391,9 +392,15 @@ export class HdScene {
   private quality: Quality = 'high'
   /** 失焦模糊的档（见 DEPTH_BLUR） */
   private depthBlur = storedDepthBlur()
-  /** 「自动」画质从什么时候开始量、已经降过几档 */
-  private measureFrom = 0
+  /** 「自动」已经降过几档、上次降档的时刻（降完留一段冷却，免得一路降到最低） */
   private drops = 0
+  private lastDropAt = 0
+  /** 最近若干帧的绘制耗时和相邻两帧的间隔：「自动」靠它们判跑不跑得动，不用 GPU 计时扩展 */
+  private frameCosts: number[] = []
+  private frameGaps: number[] = []
+  private lastGapAt = 0
+  /** 软件渲染的提醒只给一次 */
+  private softwareNotice = true
   /** 画面想告诉玩家的一句话（降了画质），交给外壳放进事件栏 */
   onNotice?: (text: string) => void
   /** 夜里亮灯的程度：日落前后从 0 升到 1，各盏灯按自己的门槛亮起 */
@@ -683,7 +690,6 @@ export class HdScene {
     this.finish.uniforms.tLook.value = lookTexture(theme.light.look)
     this.gpu = new GpuTimer(this.renderer)
     this.timePasses(import.meta.env.DEV && new URLSearchParams(location.search).has('hd-perf'))
-    this.measureFrom = performance.now()
     const views = new MutationObserver(() => this.syncView())
     views.observe(svg, { attributes: true, attributeFilter: ['viewBox'] })
     const sizes = new ResizeObserver(() => this.resize())
@@ -810,7 +816,15 @@ export class HdScene {
       this.focusMoving ||
       this.roomsMoving ||
       this.villagers.liveActive()
-    if (fast ? t - this.lastDraw >= MOTION_MS : t - this.lastTick >= BEAT_MS) this.tick(t, fast)
+    if (fast ? t - this.lastDraw >= MOTION_MS : t - this.lastTick >= BEAT_MS) {
+      // 每帧都画的时候，相邻两拍之差就是真实帧距；降到 30 拍时它固定 33 毫秒，不算数
+      if (fast) {
+        const gap = this.lastGapAt ? t - this.lastGapAt : 0
+        if (gap > 0) this.noteGap(gap)
+        this.lastGapAt = t
+      } else this.lastGapAt = 0
+      this.tick(t, fast)
+    }
   }
 
   /** 村民走动、水面波纹、空气微粒和天气按节拍推进，画面有变化（或 fast）才重画。
@@ -854,6 +868,7 @@ export class HdScene {
   /** 画一帧：立牌先摆到这一帧那一刻的位置，名字跟上；镜头按立牌挪好、读进立体镜头，再画 */
   private draw(t: number) {
     this.lastDraw = t
+    const started = performance.now()
     // 人的头发跟着风场摆，要求减少动画时呼吸、眨眼这些小动作也停
     this.villagers.setAir(this.weather.calm, this.swayAt)
     if (this.villagers.step(t)) this.onVillagersMoved?.()
@@ -867,6 +882,8 @@ export class HdScene {
     this.syncView()
     this.dirty = false
     this.composer.render()
+    // 这一帧把画面填完用了多久：判「自动」要不要降档的一半依据
+    this.noteCost(performance.now() - started)
     this.drawn = true
   }
 
@@ -1028,6 +1045,16 @@ export class HdScene {
     this.composer.setPixelRatio(this.renderer.getPixelRatio())
     const low = quality === 'low',
       mid = quality === 'mid'
+    // 阴影：低档完全不画（那张 4096² 的深度图每拍都要重画一遍，是单项最贵的）；中档边长减半
+    const shadow = low ? 0 : mid ? 2048 : 4096
+    this.renderer.shadowMap.enabled = !low
+    this.sun.castShadow = !low
+    if (!low && this.sun.shadow.mapSize.x !== shadow) {
+      this.sun.shadow.mapSize.set(shadow, shadow)
+      // 换尺寸要扔掉旧贴图，three 才会按新尺寸重建
+      this.sun.shadow.map?.dispose()
+      this.sun.shadow.map = null
+    }
     this.bloom.enabled = !low
     this.sceneDepth.captureDepth = !low
     // 倒影镜头和多重采样只在高档以上；中档海面只反射天色和日光路径。
@@ -2879,32 +2906,63 @@ export class HdScene {
     }
     const render = this.composer.render.bind(this.composer)
     this.composer.render = (deltaTime?: number) => {
-      const measuring = !perPass && this.measuring()
-      if (!perPass) gpu.on = measuring
-      if (measuring) gpu.begin('整帧')
+      // 整帧耗时改由 draw 拿 performance.now() 夹，不占计时查询；下一拍判一次要不要降档
       render(deltaTime)
-      if (measuring) gpu.end()
       gpu.endFrame()
       this.overlay?.update(performance.now())
       this.checkBudget()
     }
   }
 
-  /** 画质选「自动」时，开头半分钟量帧耗时（最多降两档） */
+  /** 画质选「自动」时才判降档；玩家手动选的档不往下压 */
   private measuring() {
-    return (
-      storedQuality() === 'auto' && this.drops < 2 && performance.now() - this.measureFrom < 30000
-    )
+    return storedQuality() === 'auto' && this.drops < 2
   }
 
-  /** 「自动」画质跑不动：最近 45 帧的平均 GPU 耗时超过本档预算两成就降一档，在事件栏说一声 */
+  /** 记一帧画完用了多久，只留最近 90 帧 */
+  private noteCost(ms: number) {
+    this.frameCosts.push(ms)
+    if (this.frameCosts.length > 90) this.frameCosts.shift()
+  }
+
+  /** 记相邻两帧的间隔：「每帧都画」时它就是屏幕上真实的帧距 */
+  private noteGap(ms: number) {
+    this.frameGaps.push(ms)
+    if (this.frameGaps.length > 90) this.frameGaps.shift()
+  }
+
+  /** 一串毫秒数的中位数：偶发一两帧卡一下不算，持续慢才算 */
+  private median(list: number[]) {
+    if (!list.length) return undefined
+    const sorted = [...list].sort((a, b) => a - b)
+    return sorted[Math.floor(sorted.length / 2)]
+  }
+
+  /** 「自动」画质跑不动就降一档：看最近 90 帧的绘制耗时和实际帧距。
+   *  原来靠 EXT_disjoint_timer_query_webgl2 量 GPU 耗时，可那个扩展 Safari 没有、
+   *  多数浏览器也拿不到，等于从不降档；改成量帧自己，哪台机器都能判。 */
   private checkBudget() {
+    if (this.softwareNotice) {
+      this.softwareNotice = false
+      if (deviceProfile().software) {
+        this.onNotice?.(
+          '这台设备没在用显卡（软件渲染），画面只能按最低档画；在浏览器设置里打开「使用硬件加速」再进一次会流畅很多'
+        )
+      }
+    }
     if (!this.measuring()) return
-    const avg = this.gpu.average(45)
-    if (avg === undefined) return
     // 高档以上按 60 帧算，中档按节拍的 30 帧算
     const budget = { ultra: 16.7, high: 16.7, mid: 33, low: Infinity }[this.quality]
-    if (avg <= budget * 1.2) return
+    if (budget === Infinity) return
+    const now = performance.now()
+    if (this.lastDropAt && now - this.lastDropAt < 5000) return
+    const cost = this.median(this.frameCosts)
+    // 帧距只在「每帧都画」时记，30 拍的低速节拍下它天然是 33 毫秒，不能拿来判
+    const gap = this.frameGaps.length >= 45 ? this.median(this.frameGaps) : undefined
+    // 画一帧吃掉本帧预算七成，或实际帧距超预算三成半：这台机器在本档撑不住
+    const slow =
+      (cost !== undefined && cost > budget * 0.72) || (gap !== undefined && gap > budget * 1.35)
+    if (!slow) return
     const next: Quality | null =
       this.quality === 'ultra'
         ? 'high'
@@ -2915,11 +2973,12 @@ export class HdScene {
             : null
     if (!next) return
     this.drops++
-    this.gpu.frames.length = 0
-    this.measureFrom = performance.now()
+    this.lastDropAt = now
+    this.frameCosts.length = 0
+    this.frameGaps.length = 0
     this.setQuality(next)
     this.onNotice?.(
-      `画面有点吃力（每帧约 ${avg.toFixed(0)} 毫秒），这次先把画质降到「${qualityLabels[next]}」；设定 · 显示里可以改`
+      `画面有点吃力（每帧约 ${(cost ?? gap ?? 0).toFixed(0)} 毫秒），这次先把画质降到「${qualityLabels[next]}」；设定 · 显示里可以改`
     )
   }
 

@@ -1,5 +1,6 @@
-// 地图画质：只影响本机画面，存在浏览器里。「自动」在触屏设备上用「中」，省电、不容易发热。
-import { isTouch } from './platform'
+// 地图画质：只影响本机画面，存在浏览器里。「自动」按这台设备定——独显给「高」、集显给「中」、
+// 浏览器没走显卡时给「低」，跑不动再自动降一档（见 device.ts 与 scene 的 checkBudget）。
+import { suggestedQuality } from './device'
 
 export type QualityChoice = 'auto' | 'ultra' | 'high' | 'mid' | 'low'
 export type Quality = Exclude<QualityChoice, 'auto'>
@@ -15,7 +16,7 @@ export const qualityLabels: Record<QualityChoice, string> = {
   low: '低',
 }
 export const qualityNotes: Record<QualityChoice, string> = {
-  auto: '按设备选：手机、平板用「中」，电脑用「高」；跑不动时自动降一档',
+  auto: '按设备选：独显和 Apple 芯片给「高」，集显给「中」，浏览器没走显卡时给「低」；跑不动再降一档',
   ultra: '给 Apple 芯片和独立显卡的电脑：体积光、倒影更细，散景采样加倍，草丛最密',
   high: '最高 2 倍分辨率：散景景深、体积光和晨雾、水面倒影、多重采样都开',
   mid: '最高 1.5 倍分辨率：两遍高斯的移轴模糊，海面只反射天色，草丛一半',
@@ -39,9 +40,9 @@ export function saveQuality(choice: QualityChoice) {
   }
 }
 
-/** 实际用的档位 */
+/** 实际用的档位：「自动」按这台设备的显卡和屏幕定，玩家手动选过的档照他选的来 */
 export function effectiveQuality(choice = storedQuality()): Quality {
-  return choice === 'auto' ? (isTouch() ? 'mid' : 'high') : choice
+  return choice === 'auto' ? suggestedQuality() : choice
 }
 
 /** 这一档的像素比上限 */
