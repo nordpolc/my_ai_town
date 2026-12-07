@@ -62,6 +62,9 @@ export function createAvatarNavigation(deps: AvatarNavigationDeps) {
     const perMinute =
       (walk?.metres_per_minute ?? RESIDENT_METRES_PER_MINUTE) *
       (walk && running() ? walk.sprint_factor : 1)
+    // 服务端说这个人此刻走不了（在做别的事、身体不能动、存盘失败、世界没设好）时不再本地预测：
+    // 预测了服务端也不动，差会一点点攒到 2.5 米再被拉回来，看着就是「跑过去突然弹回来」
+    if (state?.can_move === false) return 0
     return perMinute * (state?.speed ?? 0)
   }
   /** 相邻两次方向之间走多少米 */
@@ -73,6 +76,7 @@ export function createAvatarNavigation(deps: AvatarNavigationDeps) {
       mapVisible() &&
       !!map.avatarSupported &&
       !!state?.speed &&
+      state?.can_move !== false &&
       !state?.actor?.busy &&
       (state?.mode !== 'possession' || !!state?.actor?.body?.can_move)
     )

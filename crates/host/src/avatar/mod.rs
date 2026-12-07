@@ -111,6 +111,15 @@ impl Runtime {
         };
     }
 
+    /// 化身此刻真的能按方向走：世界在走、能存盘、世界设置就绪、这个人此刻空闲且身体能走。
+    /// 推进、每拍的门槛、发给前端的 can_move 都用这一处判断，不会一处放行另一处拦住。
+    pub(crate) fn avatar_can_walk(&self) -> bool {
+        self.speed > 0.
+            && !self.save_failed
+            && self.world_settings.ready()
+            && self.world.player_can_walk()
+    }
+
     /// 每拍给在线的控制者发一次化身状态；世界已让目标离场时，撤销租约并补发最后一次退出状态。
     pub(crate) fn avatar_publish(&mut self, clients: &Clients) {
         let connection = self

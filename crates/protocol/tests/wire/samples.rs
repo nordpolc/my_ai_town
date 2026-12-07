@@ -432,6 +432,7 @@ pub fn server_samples() -> Vec<ServerMsg> {
                 view: AvatarSight::Own(AvatarView::Unsupported { supported: false }),
                 world_id: "w1".into(),
                 speed: 1.0,
+                can_move: true,
                 controlled: true,
                 occupied: true,
                 recent: None,
@@ -464,6 +465,7 @@ pub fn server_samples() -> Vec<ServerMsg> {
                 },
                 world_id: "w1".into(),
                 speed: 1.0,
+                can_move: false,
                 controlled: false,
                 occupied: true,
                 recent: None,
@@ -1274,6 +1276,7 @@ fn avatar_session(view: AvatarSight) -> AvatarSession {
         view,
         world_id: "w1".into(),
         speed: 1.0,
+        can_move: true,
         controlled: true,
         occupied: true,
         recent: Some(vec![RecentEvent {

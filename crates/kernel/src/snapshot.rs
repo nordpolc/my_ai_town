@@ -582,7 +582,9 @@ fn settle_free(map: &crate::avatar::WalkMap, locus: &mut Locus) {
     else {
         return;
     };
-    if map.locale_at(space, *position, &locus.locale) == Some(locus.locale.as_str()) {
+    if map.standable(space, *position)
+        && map.locale_at(space, *position, &locus.locale) == Some(locus.locale.as_str())
+    {
         return;
     }
     let here = crate::avatar::Spot {

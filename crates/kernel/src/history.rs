@@ -200,6 +200,7 @@ fn current_state(a: &Actor, running: BTreeMap<String, ActionGroup>) -> Actor {
         avatar: a.avatar.clone(),
         possession: a.possession.clone(),
         free_walk: a.free_walk.clone(),
+        wander: a.wander.clone(),
         player_events: a.player_events.clone(),
         id: a.id.clone(),
         name: a.name.clone(),

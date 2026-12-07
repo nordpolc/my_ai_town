@@ -232,9 +232,16 @@ impl WalkMap {
                 });
             }
             for (next, step) in neighbours(cell) {
-                let n = cost + step;
+                let to = spot(next);
+                // 草地比铺好的面贵四倍：村民尽量沿路和广场绕，实在绕不过去才穿草地。
+                let weight = if self.on_surface(&to.space, to.position) {
+                    1.
+                } else {
+                    4.
+                };
+                let n = cost + (step as f64 * weight) as u64;
                 if best.get(&next).is_some_and(|old| *old <= n)
-                    || !self.segment_clear(&here, &spot(next), obstacles)
+                    || !self.segment_clear(&here, &to, obstacles)
                 {
                     continue;
                 }

@@ -260,6 +260,9 @@ pub struct AvatarSession {
     pub world_id: String,
     /// 化身走路的速度：正常速度的模拟分钟 / 现实秒，0 为暂停。
     pub speed: f64,
+    /// 化身此刻真的能按方向走：世界在走、能存盘、世界设置就绪、这个人此刻空闲且身体能走。
+    /// 不能走时前端必须停下本地预测，否则会一路走到服务端位置之外再被拉回来。
+    pub can_move: bool,
     /// 本连接持有控制且在线。
     pub controlled: bool,
     /// 化身或附身目标已被某个连接控制。

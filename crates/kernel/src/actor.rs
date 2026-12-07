@@ -18,6 +18,9 @@ pub struct Actor {
     pub possession: Option<crate::possession::Control>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub free_walk: Option<crate::navigation::free::FreeWalk>,
+    /// 没事时随机踱步的当前一趟（navigation/wander.rs）。和 free_walk 互斥：有定向行走时不踱步。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wander: Option<crate::navigation::wander::Wander>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_events: Vec<crate::possession::PlayerEvent>,
     pub id: String,
@@ -57,6 +60,7 @@ impl Actor {
             avatar: None,
             possession: None,
             free_walk: None,
+            wander: None,
             player_events: vec![],
             id: id.into(),
             name: name.into(),

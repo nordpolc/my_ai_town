@@ -1007,6 +1007,15 @@ export class TownMap {
       this.routes = new WalkRoutes(this.sourceAtlas, this.topology, this.walkUnit, !!this.spatial, {
         routes: this.spatial?.routes.map((r) => ({ ...r, points: r.points })),
         ground: ground || undefined,
+        // 地面铺到哪儿：草地格子按这个范围补进可走格子图
+        bounds: t
+          ? [
+              t.origin[0],
+              t.origin[1],
+              t.origin[0] + t.step * (t.columns - 1),
+              t.origin[1] + t.step * (t.rows - 1),
+            ]
+          : undefined,
       })
       this.applyRouteObstacles()
     }

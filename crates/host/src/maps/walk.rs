@@ -67,6 +67,12 @@ pub fn compile(document: &Value, topo: &Topology) -> Result<Option<WalkMap>, Hos
             .as_ref()
             .and_then(|s| s.terrain.as_ref())
             .map_or(0., |t| t.sea_level),
+        // 有地形的图上村民闲下来会在附近走走；二维老图和测试地图没有地形，不开这一项，
+        // 免得老存档一读进来人就自己动起来。
+        roam: topo
+            .navigation
+            .as_ref()
+            .is_some_and(|s| s.terrain.is_some()),
         ..Default::default()
     };
     let routes = spatial.as_ref().map_or(&[][..], |s| s.routes.as_slice());

@@ -54,6 +54,7 @@ impl Runtime {
             world_id: self.population.world_id.clone(),
             // 化身每拍实际走的距离按它算（模拟分钟 / 秒），0 为暂停
             speed: self.normal_pace(),
+            can_move: self.avatar_can_walk(),
             controlled: lease.is_some_and(|l| l.held_by(connection)),
             occupied: lease.is_some(),
             recent,

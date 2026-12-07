@@ -199,6 +199,8 @@ export type AvatarState = AvatarSight &
     world_id: string
     /** 化身走路的速度：模拟分钟 / 现实秒（每分钟走 12 米），0 为暂停 */
     speed: number
+    /** 这个人此刻真的能走：在做别的事、身体不能动、存盘失败时是 false，前端不要本地预测 */
+    can_move?: boolean
     /** 本连接持有控制且在线 */
     controlled: boolean
     /** 化身或附身目标已被某个连接控制 */

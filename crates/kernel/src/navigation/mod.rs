@@ -7,6 +7,7 @@ use space::{Override, PlacementRequest, MAX_OVERRIDES};
 pub(crate) mod follow;
 pub mod free;
 pub mod space;
+pub(crate) mod wander;
 
 /// 新通路的时长按行走地图的步行速度核对；有空间地图的世界都带行走地图。
 pub(crate) fn walk_speed(map: Option<&WalkMap>) -> Result<f64> {

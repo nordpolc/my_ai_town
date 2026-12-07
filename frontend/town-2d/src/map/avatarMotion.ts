@@ -11,9 +11,11 @@ import type { WalkTarget } from 'town-shared/gameMap'
 
 /** 和服务端的差按这个快慢补上：每过这么久剩 1/e */
 const CORRECT_MS = 150
+/** 补差时每帧最多移动这么快（米 / 秒）：差得一大段时是滑回来，不是瞬移 */
+const MAX_CORRECT_MPS = 6
 /** 名册最多比本地晚这么久（毫秒）：服务端一拍要处理一阵、偶尔卡一下（实测卡过 0.3 秒）；
  *  落在比这还早的轨迹上，就是服务端真的落后了（被挡住），往回补 */
-const MAX_LAG_MS = 500
+const MAX_LAG_MS = 900
 /** 预测轨迹留多久（毫秒） */
 const HISTORY_MS = MAX_LAG_MS + 200
 /** 差得比这远（米）直接跳过去：进出门、被服务端拉回原处 */
@@ -75,11 +77,10 @@ export class AvatarMotion {
   sample(at: WalkTarget, now: number) {
     this.advance(now)
     const p = at.position
-    if (
-      !this.known ||
-      at.space !== this.space ||
-      Math.hypot(p[0] - this.pos[0], p[1] - this.pos[1]) > SNAP_METRES
-    ) {
+    // 差得远只在没按着方向时直接跳过去（进出门、换空间）：正按着方向还跳，就是「跑着跑着突然弹回去」，
+    // 那种情况交给下面的差平滑地拉回来
+    const far = Math.hypot(p[0] - this.pos[0], p[1] - this.pos[1])
+    if (!this.known || at.space !== this.space || (far > SNAP_METRES && !this.commanding(now))) {
       this.reset(at, now)
       return
     }
@@ -89,6 +90,8 @@ export class AvatarMotion {
     const still = moved || !this.commanding(now) ? now : this.server!.still
     this.server = { p: [...p], still }
     this.stuck = now - still > STUCK_MS
+    // 本地已经明显跑到服务端前面（它一步也没走）：先停下等它，别一路跑远再被拉回来
+    if (far > SNAP_METRES) this.stuck = true
     // 本地最近走过的轨迹上离它最近的点：落在轨迹上（晚到）只补偏离的那一点；
     // 落在 MAX_LAG_MS 以前（被挡住、落后了）按那一刻的位置往回补；最近没走动（两边都停了）补全部
     const near = this.nearest(p, now)
@@ -141,8 +144,12 @@ export class AvatarMotion {
       for (let i = 0; i < steps; i++) this.step(dx / steps, dy / steps)
     }
     const k = 1 - Math.exp(-dt / CORRECT_MS)
-    const cx = this.error[0] * k,
-      cy = this.error[1] * k
+    // 这一帧要补的差按 MAX_CORRECT_MPS 封顶：服务端落后一大段时也滑回来，不瞬移
+    const want = Math.hypot(this.error[0], this.error[1]) * k
+    const cap = (MAX_CORRECT_MPS * dt) / 1000
+    const ease = want > cap ? cap / want : 1
+    const cx = this.error[0] * k * ease,
+      cy = this.error[1] * k * ease
     this.error = [this.error[0] - cx, this.error[1] - cy]
     this.pos = [this.pos[0] + cx, this.pos[1] + cy]
     // 补上的差连同记下的轨迹一起挪：下一份名册比的是挪过以后的轨迹，同一段差不会补两遍

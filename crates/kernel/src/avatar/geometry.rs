@@ -56,6 +56,38 @@ impl Area {
                 .any(|s| segment_distance(p, s[0], s[1]) <= width / 2.),
         }
     }
+
+    /// 这一点到这块面的最近距离（米）：落在面里是 0，否则到边界或最近格子的直线距离。
+    /// 走在草地上的人靠它找「最近的地点」当标签，所以只在没踩在任何面上时才用到；
+    /// Cells 要扫全部格子，别放进每拍的常走路径。
+    pub(crate) fn distance(&self, p: Point) -> f64 {
+        if self.contains(p) {
+            return 0.;
+        }
+        match self {
+            Self::Cells { size, cells } => cells
+                .iter()
+                .map(|(x, y)| {
+                    let min = [f64::from(*x) * size, f64::from(*y) * size];
+                    box_distance(p, min, [min[0] + size, min[1] + size])
+                })
+                .fold(f64::INFINITY, f64::min),
+            Self::Rect { min, max } => box_distance(p, *min, *max),
+            Self::Corridor { points, width } => points
+                .windows(2)
+                .map(|s| (segment_distance(p, s[0], s[1]) - width / 2.).max(0.))
+                .fold(f64::INFINITY, f64::min),
+        }
+    }
+}
+
+/// 点到轴对齐矩形的距离（米），点在矩形里是 0。
+fn box_distance(p: Point, min: Point, max: Point) -> f64 {
+    let d = [
+        (min[0] - p[0]).max(p[0] - max[0]).max(0.),
+        (min[1] - p[1]).max(p[1] - max[1]).max(0.),
+    ];
+    d[0].hypot(d[1])
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Surface {
@@ -100,6 +132,10 @@ pub struct WalkMap {
     pub portals: Vec<Portal>,
     pub terrain: Option<crate::navigation::space::Terrain>,
     pub sea_level: f64,
+    /// 这张图上的村民闲下来会在附近随便走走（navigation/wander.rs）。老存档和测试地图没有这一项，
+    /// 默认不漫游，行为与以前一样；host 编译出来的地图打开它。
+    #[serde(default)]
+    pub roam: bool,
 }
 pub fn distance(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
@@ -187,24 +223,43 @@ impl WalkMap {
             position.iter().all(|v| v.is_finite())
                 && elevation.is_none()
                 && yaw.is_none()
+                // 站在草地上是合法的（室外能随便走），但落在地图外、海里、陡坡上不算
+                && self.standable(space, *position)
                 && self.locale_at(space, *position, &locus.locale) == Some(locus.locale.as_str()),
             KernelError::snapshot("自由位置不属于所在区域")
         );
         Ok(())
     }
+    /// 这一点属于哪个处所。踩在面上就是那块面；踩在草地上（没有任何面盖住）就用最近的
+    /// 一块面顶上——室外能随便走之后，草地上的位置也得有个地名可写、有处所可校验。
     pub fn locale_at(&self, space: &str, p: Point, preferred: &str) -> Option<&str> {
-        self.surfaces
-            .iter()
-            .filter(|s| s.space == space && s.area.contains(p))
-            .min_by_key(|s| usize::from(s.locale != preferred))
-            .map(|s| s.locale.as_str())
+        let mut best: Option<(&Surface, (bool, f64))> = None;
+        for s in self.surfaces.iter().filter(|s| s.space == space) {
+            let d = s.area.distance(p);
+            let rank = (d > 0. || s.locale != preferred, d);
+            if best.is_none_or(|(_, seen)| rank < seen) {
+                best = Some((s, rank));
+                if d == 0. && s.locale == preferred {
+                    break;
+                }
+            }
+        }
+        best.map(|(s, _)| s.locale.as_str())
     }
     /// 这一点落在这个空间的地面上：同 locale_at 有结果，但不用挑处所，找到一块就停。
     /// 走路每 0.1 米、看遮挡每 0.15 米都要问好几次，是每拍最费时的地方
-    fn on_surface(&self, space: &str, p: Point) -> bool {
+    pub(crate) fn on_surface(&self, space: &str, p: Point) -> bool {
         self.surfaces
             .iter()
             .any(|s| s.space == space && s.area.contains(p))
+    }
+    /// 这一点能站人：踩在铺好的面上（路、广场、房间、门口），或者室外有地形且地面能站
+    /// （不是海、不陡）。室内没有地形，仍旧只认铺好的面，免得穿墙。
+    pub(crate) fn standable(&self, space: &str, p: Point) -> bool {
+        self.on_surface(space, p)
+            || (self.terrain.is_some()
+                && space == self.outdoor_space
+                && self.terrain_clear(space, p))
     }
     pub fn clear(&self, space: &str, p: Point, obstacles: &[Obstacle], radius: f64) -> bool {
         self.clear_except(space, p, obstacles, &[], radius)
@@ -224,7 +279,7 @@ impl WalkMap {
             && self.terrain_clear(space, p)
             && (0..rim).all(|i| {
                 let a = i as f64 * std::f64::consts::TAU / 8.;
-                self.on_surface(space, [p[0] + radius * a.cos(), p[1] + radius * a.sin()])
+                self.standable(space, [p[0] + radius * a.cos(), p[1] + radius * a.sin()])
             })
             && !obstacles.iter().any(|o| {
                 !ignored.contains(&o.id.as_str())

@@ -2,7 +2,8 @@
 //! 带路的化身离开小镇时同行结束，跟随的人不会卡住；站在走不通的地方的人也走得开，这样的存档读得回来。
 use crate::common;
 use kernel::{
-    avatar::{Area, Obstacle, Portal, Spot, Surface, WalkMap, ID},
+    avatar::{Area, Obstacle, Portal, Spot, Surface, WalkMap, ID, RADIUS},
+    navigation::space::Terrain,
     World,
 };
 use protocol::{Appearance, InteractionCommand as Cmd, InteractionKind, InteractionStatus};
@@ -700,4 +701,61 @@ fn a_resident_left_where_nobody_can_stand_walks_away_and_the_save_reloads() {
         position[0] < 20. && (position[1] - 6.).abs() < 1.,
         "{position:?}"
     );
+}
+
+/// 村民闲下来会自己踱步，但只在允许漫游的图上：没有地形（roam 关着）的图行为不变，
+/// 有地形的图上才会挪动，且每个落脚点都站得住、都有地名。
+#[test]
+fn an_idle_resident_only_paces_where_the_map_allows_it() {
+    let roam = |w: &mut World, on: bool| {
+        let mut map = (**w.walk_map.as_ref().unwrap()).clone();
+        map.roam = on;
+        map.terrain = on.then_some(Terrain {
+            origin: [0., 0.],
+            step: 1.,
+            columns: 21,
+            rows: 21,
+            heights: vec![1.; 21 * 21],
+        });
+        w.walk_map = Some(Arc::new(map));
+    };
+    // 站在落脚点上时不在自由位置；一走开就变成自由位置，这里只取走开以后的位置
+    let at = |w: &World| match w.actor("a").unwrap().locus.at.clone() {
+        protocol::At::Free { position, .. } => Some(position),
+        _ => None,
+    };
+    // st_a 在 (2,2)
+    let start = [2., 2.];
+
+    // 关着漫游：和以前一样守着落脚点，一步不动
+    let mut still = open_world(&[("a", "林夏", "loc_a")]);
+    roam(&mut still, false);
+    for _ in 0..120 {
+        still.step(0.05);
+    }
+    assert!(
+        at(&still).is_none(),
+        "没开漫游的人自己走开了：{:?}",
+        at(&still)
+    );
+
+    // 开着漫游：六分钟里会挪开，而且停在能站、有地名的地方
+    let mut w = open_world(&[("a", "林夏", "loc_a")]);
+    roam(&mut w, true);
+    let mut moved: f64 = 0.;
+    for _ in 0..120 {
+        w.step(0.05);
+        let Some(p) = at(&w) else { continue };
+        let map = w.walk_map.as_ref().unwrap().clone();
+        assert!(
+            map.clear("town", p, &[], RADIUS),
+            "走到了站不住的地方：{p:?}"
+        );
+        assert!(
+            map.locale_at("town", p, "loc_a").is_some(),
+            "走到了没有地名的地方：{p:?}"
+        );
+        moved = moved.max((p[0] - start[0]).hypot(p[1] - start[1]));
+    }
+    assert!(moved > 1., "开了漫游的人六分钟里只挪了 {moved:.2} 米");
 }

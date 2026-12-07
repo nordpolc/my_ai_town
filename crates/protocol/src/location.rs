@@ -1,4 +1,4 @@
-//! 世界位置；Free 只由世界的化身移动器产生，Agent 意图仍不接收坐标。
+//! 世界位置；Free 由世界侧的移动器产生（化身按方向走、自由路线、居民踱步），Agent 意图仍不接收坐标。
 use serde::{Deserialize, Serialize};
 
 /// 处所内位置。Station = 落脚点；Transit = 穿过型处所内的一维进度。

@@ -126,6 +126,8 @@ impl World {
             if self.held_for_player(id, t0) {
                 continue;
             }
+            // 闲着的人在附近随便走走；有定向行走、手上有活时它自己不动。
+            self.advance_wander(id, t0, step);
             if let Err(error) = self.advance_free_walk(id, step) {
                 self.actor_mut(id).free_walk = None;
                 self.fail_current(id, t0, error.to_string());

@@ -51,7 +51,7 @@ impl Runtime {
             self.avatar_control.halt();
         }
         self.advance_avatar(now);
-        if self.save_failed || self.speed <= 0. || !self.world_settings.ready() {
+        if !self.avatar_can_walk() {
             self.avatar_control.halt();
             return;
         }
@@ -74,12 +74,7 @@ impl Runtime {
         let end = control
             .input_at
             .map_or(from, |at| (at + INPUT_TIMEOUT).min(until));
-        if end <= from
-            || control.direction == [0., 0.]
-            || self.save_failed
-            || self.speed <= 0.
-            || !self.world_settings.ready()
-        {
+        if end <= from || control.direction == [0., 0.] || !self.avatar_can_walk() {
             return;
         }
         // 内核一次最多收 10 模拟分钟（最高倍率下一拍约 8 分钟）

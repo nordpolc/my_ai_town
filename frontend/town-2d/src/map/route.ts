@@ -44,6 +44,8 @@ interface RouteOptions {
   routes?: SpatialRoad[]
   /** 室外这一点的地面能不能站人（不是海、不陡）；没有地形时不给 */
   ground?: (x: number, y: number) => boolean
+  /** 地形的范围（米）：室外地面要按格补进可走格子图，得知道铺到哪儿 */
+  bounds?: [number, number, number, number]
 }
 
 type Contains = (x: number, y: number) => boolean
@@ -164,6 +166,7 @@ export class WalkRoutes {
       this.entrances.set(s.id, { outside, inside })
     }
     this.ground = options.ground
+    this.groundBox = options.ground ? options.bounds : undefined
     this.fillStandable(options.ground)
   }
 
@@ -177,13 +180,23 @@ export class WalkRoutes {
    *  预测自己走路时按它判断撞墙，和服务端走出来的路一致 */
   clear(space: string, x: number, y: number) {
     if (space === OUTDOOR && this.ground && !this.ground(x, y)) return false
-    for (const [dx, dy] of RING) if (!this.shapes.covers(space, x + dx, y + dy)) return false
+    for (const [dx, dy] of RING)
+      if (!this.standable(space, x + dx, y + dy)) return false
     const near = this.obstacles.get(space)?.get(pair(Math.floor(x / 4), Math.floor(y / 4)))
     return !near?.some(
       (o) =>
         Math.abs(x - o.position[0]) < o.half[0] + AVATAR_RADIUS &&
         Math.abs(y - o.position[1]) < o.half[1] + AVATAR_RADIUS
     )
+  }
+
+  /** 室外地面按格填进可走格子图的范围；没有地形时为空 */
+  private readonly groundBox?: [number, number, number, number]
+
+  /** 人能不能站在这一点上（米），和后端 crates/kernel/src/avatar/geometry.rs 的 standable 一样：
+   *  落在铺好的面（路、广场、房间、门口）上，或者室外踩着能站的地面。室内没有地形，只认面 */
+  private standable(space: string, x: number, y: number) {
+    return this.shapes.covers(space, x, y) || (space === OUTDOOR && !!this.ground?.(x, y))
   }
 
   /** 各空间里的可走面（区域格子、房间、道路、门口），按 4 米的桶索引，查一点落没落在可走面上 */
@@ -212,29 +225,48 @@ export class WalkRoutes {
    *  AVATAR_RADIUS 一圈 8 个点都落在可走面上，室外还要地面不是海、不陡。格子比人粗得多的旧地图
    *  （一格 2 米）只看格子中心，不然窄路会断成一截一截。 */
   private fillStandable(ground?: Contains) {
-    if (this.cell > 4 * AVATAR_RADIUS) {
-      // 旧地图：格子中心落在哪块可走面上就算可走，逐块填
-      for (const { space, box, contains } of this.shapes.all())
-        this.eachCell(box, (x, y, cx, cy) => {
-          if (contains(cx, cy)) this.open.add(cellKey(space, x, y))
-        })
-      return
-    }
-    // 几块可走面重叠时外框会扫到同一格，每格只判断一次
+    // 每格只判断一次：几块可走面重叠时外框会扫到同一格，草地那一片也会和路面重叠
     const seen = new Map<string, Set<number>>()
-    for (const { space, box } of this.shapes.all()) {
+    const once = (space: string) => {
       let done = seen.get(space)
       if (!done) seen.set(space, (done = new Set()))
-      const checked = done
-      this.eachCell(box, (x, y, cx, cy) => {
+      return done
+    }
+    const fill = (space: string, x: number, y: number, cx: number, cy: number) => {
+      if (
+        this.standable(space, cx, cy) &&
+        RING.every(([dx, dy]) => this.standable(space, cx + dx, cy + dy))
+      )
+        this.open.add(cellKey(space, x, y))
+    }
+    if (this.cell > 4 * AVATAR_RADIUS) {
+      // 旧地图：格子中心落在哪块可走面上就算可走，逐块填
+      for (const { space, box, contains } of this.shapes.all()) {
+        const checked = once(space)
+        this.eachCell(box, (x, y, cx, cy) => {
+          if (checked.has(pair(x, y))) return
+          checked.add(pair(x, y))
+          if (contains(cx, cy) || (space === OUTDOOR && !!ground?.(cx, cy)))
+            this.open.add(cellKey(space, x, y))
+        })
+      }
+    } else {
+      for (const { space, box } of this.shapes.all()) {
+        const checked = once(space)
+        this.eachCell(box, (x, y, cx, cy) => {
+          if (checked.has(pair(x, y))) return
+          checked.add(pair(x, y))
+          fill(space, x, y, cx, cy)
+        })
+      }
+    }
+    // 草地、沙滩不在任何可走面上，按地形范围逐格补进来，否则点了草地只会走到最近的路边
+    if (this.groundBox && ground) {
+      const checked = once(OUTDOOR)
+      this.eachCell(this.groundBox, (x, y, cx, cy) => {
         if (checked.has(pair(x, y))) return
         checked.add(pair(x, y))
-        if (
-          this.shapes.covers(space, cx, cy) &&
-          (space !== OUTDOOR || !ground || ground(cx, cy)) &&
-          RING.every(([dx, dy]) => this.shapes.covers(space, cx + dx, cy + dy))
-        )
-          this.open.add(cellKey(space, x, y))
+        if (ground(cx, cy)) fill(OUTDOOR, x, y, cx, cy)
       })
     }
   }

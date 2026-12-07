@@ -151,8 +151,9 @@ impl World {
                     && self
                         .walk_map
                         .as_ref()
-                        .is_some_and(|m| m.locale_at(&p.space, p.position, &p.locale)
-                            == Some(p.locale.as_str())),
+                        .is_some_and(|m| m.standable(&p.space, p.position)
+                            && m.locale_at(&p.space, p.position, &p.locale)
+                                == Some(p.locale.as_str())),
                 KernelError::snapshot("二维道具位置与地图或实例不匹配")
             );
         }

@@ -36,6 +36,13 @@ impl World {
         Ok(())
     }
 
+    /// 玩家操控的人此刻能不能按方向走：在场、空闲、身体能走（与 avatar_move 的门槛一致）。
+    pub fn player_can_walk(&self) -> bool {
+        self.actors
+            .get(self.player_id())
+            .is_some_and(|a| a.can_walk_freely())
+    }
+
     pub fn avatar_portal(&mut self, id: &str) -> Result<()> {
         let actor_id = self.player_id().to_owned();
         let actor = actor_id.as_str();
